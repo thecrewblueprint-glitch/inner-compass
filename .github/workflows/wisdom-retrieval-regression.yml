@@ -13,12 +13,18 @@ on:
       - ".github/workflows/wisdom-retrieval-regression.yml"
   workflow_dispatch:
 
+# Keep evaluation jobs read-only; no repository credential in the checkout.
+permissions:
+  contents: read
+
 jobs:
   wisdom-retrieval-regression:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,4 +36,5 @@ jobs:
         with:
           name: inner-compass-wisdom-retrieval-regression
           path: tools/eval/results/wisdom-retrieval/
+          retention-days: 7
           if-no-files-found: warn
