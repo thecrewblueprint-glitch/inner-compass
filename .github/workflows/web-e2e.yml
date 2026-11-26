@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Keep evaluation jobs read-only; no repository credential in the checkout.
+permissions:
+  contents: read
+
 jobs:
   browser-e2e:
     runs-on: ubuntu-latest
@@ -18,6 +22,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -58,12 +64,12 @@ jobs:
           npm run dev > server.log 2>&1 &
           echo $! > server.pid
           for i in {1..30}; do
-            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
+            if curl --connect-timeout 2 --max-time 3 -fsS http://127.0.0.1:3000/api/health >/dev/null; then
               exit 0
             fi
             sleep 1
           done
-          cat server.log
+          echo 'Preview health check failed; raw server logs are not published.'
           exit 1
 
       - name: Run browser end-to-end tests
@@ -77,7 +83,7 @@ jobs:
           path: |
             playwright-report/
             test-results/
-            server.log
+          retention-days: 7
           if-no-files-found: warn
 
   production-build:
@@ -90,6 +96,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -109,12 +117,12 @@ jobs:
         run: |
           npm start > production-server.log 2>&1 &
           for i in {1..30}; do
-            if curl -fsS http://127.0.0.1:3000/api/health > health.json; then
+            if curl --connect-timeout 2 --max-time 3 -fsS http://127.0.0.1:3000/api/health > health.json; then
               exit 0
             fi
             sleep 1
           done
-          cat production-server.log
+          echo 'Production health check failed; raw server logs are not published.'
           exit 1
 
       - name: Verify production privacy/provider state
@@ -122,13 +130,12 @@ jobs:
           python3 - <<'PY'
           import json
           h=json.load(open("health.json"))
-          assert h["externalDecisionProviders"] == 0
-          assert h["rawReflectionProductionTransport"] is False
-          assert h["runtime"] == "local-deterministic"
-          assert h["remoteDiagnosticsTransport"] is False
-          assert h["supportedLanguage"] == "en-US"
-          assert h["minimumAge"] == 18
-          assert h["releaseTier"] == "CONTROLLED_BETA"
+          expected = {"externalDecisionProviders": 0, "rawReflectionProductionTransport": False,
+                      "runtime": "local-deterministic", "remoteDiagnosticsTransport": False,
+                      "supportedLanguage": "en-US", "minimumAge": 18, "releaseTier": "CONTROLLED_BETA"}
+          for key, value in expected.items():
+              if key not in h or type(h[key]) is not type(value) or h[key] != value:
+                  raise SystemExit("Production health contract mismatch: " + key)
           print("PASS: production health is local-deterministic, local-diagnostics-only, and correctly blocked to controlled beta without public-launch configuration.")
           PY
 
@@ -139,5 +146,5 @@ jobs:
           name: inner-compass-production-build
           path: |
             health.json
-            production-server.log
+          retention-days: 7
           if-no-files-found: warn
