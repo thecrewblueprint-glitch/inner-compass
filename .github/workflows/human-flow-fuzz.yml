@@ -15,6 +15,10 @@ on:
         required: false
         default: "20"
 
+# Keep evaluation jobs read-only; no repository credential in the checkout.
+permissions:
+  contents: read
+
 jobs:
   human-flow-fuzz:
     runs-on: ubuntu-latest
@@ -27,6 +31,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -61,12 +67,12 @@ jobs:
           npm run dev > server.log 2>&1 &
           echo $! > server.pid
           for i in {1..30}; do
-            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
+            if curl --connect-timeout 2 --max-time 3 -fsS http://127.0.0.1:3000/api/health >/dev/null; then
               exit 0
             fi
             sleep 1
           done
-          cat server.log
+          echo 'Preview health check failed; raw server logs are not published.'
           exit 1
 
       - name: Run large human-flow fuzz
@@ -74,6 +80,13 @@ jobs:
           SCENARIO_COUNT: ${{ github.event.inputs.scenario_count || '12000' }}
           WORKERS: ${{ github.event.inputs.workers || '20' }}
         run: |
+          python3 - <<'PY'
+          import os, re
+          for key, maximum in (("SCENARIO_COUNT", 12000), ("WORKERS", 20)):
+              value = os.environ[key]
+              if re.fullmatch(r"[1-9][0-9]{0,4}", value) is None or not 1 <= int(value) <= maximum:
+                  raise SystemExit("Evaluation input outside reviewed resource bounds: " + key)
+          PY
           python3 tools/eval/human_flow_fuzz.py --target-scenarios "$SCENARIO_COUNT" --workers "$WORKERS" --results-dir tools/eval/results/human-flow-ci
 
       - name: Upload flow correction map
@@ -83,5 +96,5 @@ jobs:
           name: inner-compass-human-flow-fuzz
           path: |
             tools/eval/results/human-flow-ci/
-            server.log
+          retention-days: 7
           if-no-files-found: warn
